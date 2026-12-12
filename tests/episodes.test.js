@@ -1,15 +1,18 @@
 import { SEASON_HIATUS_MS } from '../src/constants.js';
 import {
+  compareShows,
   displayName,
   escapeHtml,
+  formatAirTime,
   getShowInfo,
   getWeekBounds,
   guessCategory,
   isKnownFinale,
   parseEasternMidnight,
   parseEpisodeTime,
+  resolveTimeZone,
 } from '../src/episodes.js';
-import { assert, assertEqual, test } from './harness.js';
+import { assert, assertDeepEqual, assertEqual, test } from './harness.js';
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -197,4 +200,46 @@ test('getShowInfo computes unwatched, upcoming, waiting, hiatus, and ended flags
   const endedInfo = getShowInfo(endedShow, {}, now);
   assertEqual(endedInfo.seasonComplete, true);
   assertEqual(endedInfo.seriesEnded, true);
+});
+
+test('formatAirTime and getWeekBounds support explicit and local timezones', () => {
+  const ts = Date.parse('2026-01-15T20:00:00Z');
+  const eastern = formatAirTime(ts, 'America/New_York');
+  const pacific = formatAirTime(ts, 'America/Los_Angeles');
+  assert(eastern.includes('3:00'), `expected 3:00 PM ET, got ${eastern}`);
+  assert(pacific.includes('12:00'), `expected 12:00 PM PT, got ${pacific}`);
+  assert(resolveTimeZone('local').length > 0);
+
+  // Sunday 2026-01-18 22:00 PT = Monday 2026-01-19 01:00 ET (06:00Z)
+  const boundary = Date.parse('2026-01-19T06:00:00Z');
+  const etWeek = getWeekBounds(boundary, 'America/New_York');
+  const ptWeek = getWeekBounds(boundary, 'America/Los_Angeles');
+  assertEqual(etWeek.start, Date.parse('2026-01-19T05:00:00Z'));
+  assertEqual(ptWeek.start, Date.parse('2026-01-12T08:00:00Z'));
+});
+
+test('compareShows orders unwatched latest-first, upcoming soonest-first, caught-up A-Z', () => {
+  const now = Date.parse('2026-05-01T12:00:00Z');
+  const shows = [
+    { id: 1, name: 'Zeta', eps: [{ s: 1, e: 1, t: now - 10 * DAY_MS }] },
+    { id: 2, name: 'Alpha', eps: [{ s: 1, e: 1, t: now - 10 * DAY_MS }] },
+    { id: 3, name: 'Later Next', eps: [{ s: 1, e: 1, t: now + 5 * DAY_MS }] },
+    { id: 4, name: 'Sooner Next', eps: [{ s: 1, e: 1, t: now + 1 * DAY_MS }] },
+    { id: 5, name: 'Older Unwatched', eps: [{ s: 1, e: 1, t: now - 4 * DAY_MS }] },
+    { id: 6, name: 'Fresh Unwatched', eps: [{ s: 1, e: 1, t: now - 1 * DAY_MS }] },
+  ];
+  const watched = { 1: ['1-1'], 2: ['1-1'] };
+  const ordered = shows
+    .slice()
+    .sort((a, b) => compareShows(a, b, watched, now))
+    .map((s) => s.name);
+
+  assertDeepEqual(ordered, [
+    'Fresh Unwatched',
+    'Older Unwatched',
+    'Sooner Next',
+    'Later Next',
+    'Alpha',
+    'Zeta',
+  ]);
 });

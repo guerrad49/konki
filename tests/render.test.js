@@ -2,6 +2,7 @@ import {
   renderDetailDialog,
   renderLogo,
   renderSearchResults,
+  renderSettingsView,
   renderShowCard,
   renderShowsList,
   renderWeekView,
@@ -67,6 +68,8 @@ test('renderWeekView wraps aired rows in <label class="row"> and future in wait 
   const html = renderWeekView(state, now);
   assert(html.includes('<h2>Anime</h2>'));
   assert(html.includes('<label class="row"><input type="checkbox" data-w="11|2-4" checked>'));
+  assert(html.includes('S2E4 · Past ·'), 'should include episode title in week view');
+  assert(html.includes('S2E5 · Future ·'), 'should include future episode title in week view');
   assert(html.includes('<div class="row wait"><span class="row-gap"'));
   assert(!html.includes('· finale'), 'ongoing show should not show finale label');
 
@@ -159,4 +162,39 @@ test('renderDetailDialog renders .ep-list and <label class="row"> for aired epis
   assert(html.includes('Upcoming &amp; &lt;Final&gt;'));
   assert(html.includes('· finale'), 'ended show last ep is a finale');
   assert(html.includes('<option selected>Sci-Fi &amp; Fantasy</option>'));
+  assert(
+    !html.includes('data-ms="1"'),
+    'watched season should not show Mark season watched button'
+  );
+
+  const unwatchedHtml = renderDetailDialog(show, {}, now);
+  assert(
+    unwatchedHtml.includes('data-ms="1"'),
+    'season with aired unwatched episodes should show Mark season watched button'
+  );
+});
+
+test('renderShowsList sorts shows within each category and Settings renders tz + copy', () => {
+  const now = Date.parse('2026-04-10T12:00:00Z');
+  const state = {
+    shows: [
+      { id: 1, name: 'Caught Up', cat: 'Drama', eps: [{ s: 1, e: 1, t: now - 5 * DAY_MS }] },
+      { id: 2, name: 'Upcoming', cat: 'Drama', eps: [{ s: 1, e: 1, t: now + 2 * DAY_MS }] },
+      { id: 3, name: 'Ready Now', cat: 'Drama', eps: [{ s: 1, e: 1, t: now - DAY_MS }] },
+    ],
+    watched: { 1: ['1-1'] },
+    tz: 'local',
+  };
+  const listHtml = renderShowsList(state, now);
+  assert(listHtml.indexOf('Ready Now') < listHtml.indexOf('Upcoming'));
+  assert(listHtml.indexOf('Upcoming') < listHtml.indexOf('Caught Up'));
+
+  const setLocal = renderSettingsView({ tz: 'local' });
+  assert(setLocal.includes('id="cp"'), 'Settings should render Copy backup button');
+  assert(setLocal.includes('value="local" selected'), 'local tz should be selected');
+  assert(setLocal.includes('your local timezone'));
+
+  const setEt = renderSettingsView({ tz: 'America/New_York' });
+  assert(setEt.includes('value="America/New_York" selected'));
+  assert(setEt.includes('Eastern Time and come from TVmaze'));
 });

@@ -160,8 +160,8 @@ test('sw activate deletes old caches and calls clients.claim', async () => {
   const sw = await loadServiceWorker({
     initialCaches: {
       'show-tracker-v1': { 'index.html': { body: 'old' } },
-      'konki-v1': { 'index.html': { body: 'older' } },
-      'konki-v2': { 'index.html': { body: 'current' } },
+      'konki-v2': { 'index.html': { body: 'older' } },
+      'konki-v3': { 'index.html': { body: 'current' } },
     },
   });
 
@@ -174,7 +174,7 @@ test('sw activate deletes old caches and calls clients.claim', async () => {
   await waitPromise;
 
   assertEqual(sw.wasClaimCalled(), true);
-  assertDeepEqual(await sw.caches.keys(), ['konki-v2']);
+  assertDeepEqual(await sw.caches.keys(), ['konki-v3']);
 });
 
 test('sw fetch ignores non-GET and cross-origin requests', async () => {

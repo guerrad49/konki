@@ -1,4 +1,4 @@
-import { STORAGE_KEY } from '../src/constants.js';
+import { STORAGE_KEY, TIME_ZONE } from '../src/constants.js';
 import {
   buildBackupFile,
   createEmptyState,
@@ -33,7 +33,7 @@ function createMemoryStorage(initial = {}) {
 test('createEmptyState returns fresh empty structure', () => {
   const first = createEmptyState();
   const second = createEmptyState();
-  assertDeepEqual(first, { shows: [], watched: {} });
+  assertDeepEqual(first, { shows: [], watched: {}, tz: TIME_ZONE });
   assert(first !== second, 'should return a new object each time');
   assert(first.shows !== second.shows, 'shows array should be fresh');
 });
@@ -106,16 +106,25 @@ test('normalizeState sanitizes watched map and non-array entries', () => {
   });
 });
 
+test('normalizeState preserves local tz and defaults invalid tz to Eastern', () => {
+  assertEqual(normalizeState({ shows: [], tz: 'local' }).tz, 'local');
+  assertEqual(normalizeState({ shows: [], tz: 'America/New_York' }).tz, TIME_ZONE);
+  assertEqual(normalizeState({ shows: [], tz: 'Mars/Phobos' }).tz, TIME_ZONE);
+  assertEqual(normalizeState({ shows: [] }).tz, TIME_ZONE);
+});
+
 test('loadState handles empty, valid, and corrupt storage', () => {
-  assertDeepEqual(loadState(null), { shows: [], watched: {} });
+  const empty = { shows: [], watched: {}, tz: TIME_ZONE };
+  assertDeepEqual(loadState(null), empty);
 
   const emptyStore = createMemoryStorage();
-  assertDeepEqual(loadState(emptyStore), { shows: [], watched: {} });
+  assertDeepEqual(loadState(emptyStore), empty);
 
   const validStore = createMemoryStorage({
     [STORAGE_KEY]: JSON.stringify({
       shows: [{ id: 1, name: 'Andor', cat: 'Sci-Fi & Fantasy', key: 'old' }],
       watched: { 1: ['1-1'] },
+      tz: 'local',
     }),
   });
   const loaded = loadState(validStore);
@@ -123,16 +132,17 @@ test('loadState handles empty, valid, and corrupt storage', () => {
   assertEqual(loaded.shows[0].name, 'Andor');
   assert(!('key' in loaded.shows[0]), 'loadState should normalize legacy fields');
   assertDeepEqual(loaded.watched, { 1: ['1-1'] });
+  assertEqual(loaded.tz, 'local');
 
   const corruptStore = createMemoryStorage({
     [STORAGE_KEY]: '{not valid json',
   });
-  assertDeepEqual(loadState(corruptStore), { shows: [], watched: {} });
+  assertDeepEqual(loadState(corruptStore), empty);
 
   const badSchemaStore = createMemoryStorage({
     [STORAGE_KEY]: JSON.stringify({ shows: 123 }),
   });
-  assertDeepEqual(loadState(badSchemaStore), { shows: [], watched: {} });
+  assertDeepEqual(loadState(badSchemaStore), empty);
 });
 
 test('saveState writes state and returns false on QuotaExceededError', () => {

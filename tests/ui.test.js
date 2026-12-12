@@ -104,6 +104,8 @@ function createMockDocument() {
   const listeners = new Map();
   const ttl = createMockElement('ttl', 'H1');
   const st = createMockElement('st', 'DIV');
+  const upd = createMockElement('upd', 'DIV');
+  upd.hidden = true;
   const v = createMockElement('v', 'DIV');
   const dlg = createMockElement('dlg', 'DIALOG');
   const body = createMockElement('body', 'BODY');
@@ -115,6 +117,7 @@ function createMockDocument() {
   const roots = new Map([
     ['ttl', ttl],
     ['st', st],
+    ['upd', upd],
     ['v', v],
     ['dlg', dlg],
   ]);
@@ -123,6 +126,7 @@ function createMockDocument() {
     body,
     ttl,
     st,
+    upd,
     v,
     dlg,
     navButtons,
@@ -526,4 +530,168 @@ test('backup import validates JSON and always resets fileInput.value', async () 
   assertDeepEqual(app.getState().watched, { 2: ['1-1'] });
 
   app.destroy();
+});
+
+test('mark season watched marks only aired episodes in that season and keeps scroll', async () => {
+  const now = Date.parse('2026-04-10T12:00:00Z');
+  const doc = createMockDocument();
+  const app = initApp({
+    document: doc,
+    storage: createMemoryStorage({
+      shows: [
+        {
+          id: 9,
+          name: 'Multi',
+          cat: 'Drama',
+          eps: [
+            { s: 1, e: 1, n: 'S1E1', t: now - 200000 },
+            { s: 1, e: 2, n: 'S1E2', t: now - 150000 },
+            { s: 2, e: 1, n: 'S2E1', t: now - 50000 },
+            { s: 2, e: 2, n: 'S2E2', t: now + 50000 },
+          ],
+        },
+      ],
+      watched: {},
+    }),
+    nowFn: () => now,
+    registerSw: false,
+    autoRefresh: false,
+  });
+
+  app.openDetail(9);
+  doc.dlg.querySelector('.ep-list').scrollTop = 180;
+
+  const btn = { dataset: { ms: '2' } };
+  await doc.dispatch('click', {
+    target: makeTarget({ matches: { '[data-ms]': btn } }),
+  });
+
+  assertDeepEqual(app.getState().watched['9'], ['2-1']);
+  assertEqual(doc.dlg.querySelector('.ep-list').scrollTop, 180);
+
+  app.destroy();
+});
+
+test('copy backup uses clipboard API and reports success or failure', async () => {
+  const doc = createMockDocument();
+  let copiedText = '';
+  let failCopy = false;
+  const nav = {
+    clipboard: {
+      async writeText(text) {
+        if (failCopy) {
+          throw new Error('denied');
+        }
+        copiedText = text;
+      },
+    },
+  };
+  const app = initApp({
+    document: doc,
+    navigator: nav,
+    storage: createMemoryStorage({
+      shows: [{ id: 3, name: 'Frieren', cat: 'Anime', eps: [] }],
+      watched: { 3: ['1-1'] },
+    }),
+    registerSw: false,
+    autoRefresh: false,
+  });
+
+  await doc.dispatch('click', { target: makeTarget({ id: 'cp' }) });
+  assertEqual(doc.st.textContent, 'Backup copied to clipboard');
+  assertEqual(JSON.parse(copiedText).shows[0].name, 'Frieren');
+
+  failCopy = true;
+  await doc.dispatch('click', { target: makeTarget({ id: 'cp' }) });
+  assertEqual(doc.st.textContent, 'Could not copy backup to clipboard.');
+
+  app.destroy();
+});
+
+test('timezone toggle updates state and persists across renders', async () => {
+  const doc = createMockDocument();
+  const storage = createMemoryStorage({
+    shows: [{ id: 1, name: 'Show', cat: 'Drama', eps: [] }],
+    watched: {},
+  });
+  const app = initApp({
+    document: doc,
+    storage,
+    registerSw: false,
+    autoRefresh: false,
+  });
+
+  app.setView('set');
+  await doc.dispatch('change', { target: { id: 'tz', value: 'local' } });
+  assertEqual(app.getState().tz, 'local');
+  assertEqual(JSON.parse(storage.getItem(STORAGE_KEY)).tz, 'local');
+  assert(doc.v.innerHTML.includes('value="local" selected'));
+
+  await doc.dispatch('change', { target: { id: 'tz', value: 'America/New_York' } });
+  assertEqual(app.getState().tz, 'America/New_York');
+
+  app.destroy();
+});
+
+test('sw controllerchange shows reload banner only after prior controller', async () => {
+  const doc = createMockDocument();
+  const swListeners = new Map();
+  let reloaded = false;
+  const sw = {
+    controller: { state: 'activated' },
+    async register() {},
+    addEventListener(type, fn) {
+      swListeners.set(type, fn);
+    },
+    removeEventListener(type) {
+      swListeners.delete(type);
+    },
+  };
+
+  const app = initApp({
+    document: doc,
+    navigator: { serviceWorker: sw },
+    storage: createMemoryStorage(),
+    reloadFn: () => {
+      reloaded = true;
+    },
+    registerSw: true,
+    autoRefresh: false,
+  });
+
+  assertEqual(doc.upd.hidden, true);
+  swListeners.get('controllerchange')();
+  assertEqual(doc.upd.hidden, false);
+  assert(doc.upd.innerHTML.includes('id="rl"'));
+
+  await doc.dispatch('click', { target: makeTarget({ id: 'rl' }) });
+  assertEqual(reloaded, true);
+
+  app.destroy();
+  assertEqual(swListeners.size, 0, 'destroy should clean up controllerchange listener');
+
+  // Fresh install (no prior controller) must not show reload banner
+  const freshDoc = createMockDocument();
+  const freshListeners = new Map();
+  const freshApp = initApp({
+    document: freshDoc,
+    navigator: {
+      serviceWorker: {
+        controller: null,
+        async register() {},
+        addEventListener(type, fn) {
+          freshListeners.set(type, fn);
+        },
+        removeEventListener(type) {
+          freshListeners.delete(type);
+        },
+      },
+    },
+    storage: createMemoryStorage(),
+    registerSw: true,
+    autoRefresh: false,
+  });
+  freshListeners.get('controllerchange')();
+  assertEqual(freshDoc.upd.hidden, true);
+  freshApp.destroy();
 });
