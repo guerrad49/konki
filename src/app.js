@@ -1,5 +1,5 @@
 import { refreshAllShows, refreshShow, searchShows } from './api.js';
-import { SEARCH_DEBOUNCE_MS, STALE_AFTER_MS } from './constants.js';
+import { SEARCH_DEBOUNCE_MS, STALE_AFTER_MS, TIME_ZONE } from './constants.js';
 import { displayName, episodeKey } from './episodes.js';
 import {
   renderDetailDialog,
@@ -45,11 +45,13 @@ export function initApp(env = {}) {
   const setTimeoutFn = env.setTimeoutFn ?? globalThis.setTimeout;
   const clearTimeoutFn = env.clearTimeoutFn ?? globalThis.clearTimeout;
   const nowFn = env.nowFn ?? (() => Date.now());
+  const reloadFn = env.reloadFn ?? (() => globalThis.location?.reload?.());
   const registerSw = env.registerSw ?? true;
   const autoRefresh = env.autoRefresh ?? true;
 
   const titleEl = doc.getElementById('ttl');
   const statusEl = doc.getElementById('st');
+  const updateEl = doc.getElementById('upd');
   const viewEl = doc.getElementById('v');
   const dialogEl = doc.getElementById('dlg');
 
@@ -111,7 +113,12 @@ export function initApp(env = {}) {
       }
     }
     openShowId = String(show.id);
-    dialogEl.innerHTML = renderDetailDialog(show, state.watched, nowFn());
+    dialogEl.innerHTML = renderDetailDialog(
+      show,
+      state.watched,
+      nowFn(),
+      state.tz
+    );
     if (prevScrollTop !== null) {
       const nextList = dialogEl.querySelector('.ep-list');
       if (nextList) {
@@ -145,7 +152,7 @@ export function initApp(env = {}) {
       } else if (view === 'shows') {
         viewEl.innerHTML = renderShowsView(state, searchState, now);
       } else {
-        viewEl.innerHTML = renderSettingsView();
+        viewEl.innerHTML = renderSettingsView(state);
       }
     }
     if (openShowId !== null && dialogEl && dialogEl.open) {
@@ -236,6 +243,43 @@ export function initApp(env = {}) {
     setStatus(`Backup downloaded: ${backup.filename}`);
   }
 
+  async function handleCopyBackup() {
+    const backup = buildBackupFile(state, new Date(nowFn()));
+    try {
+      if (nav?.clipboard && typeof nav.clipboard.writeText === 'function') {
+        await nav.clipboard.writeText(backup.content);
+        setStatus('Backup copied to clipboard');
+        return;
+      }
+      if (typeof doc.createElement === 'function' && doc.body) {
+        const area = doc.createElement('textarea');
+        area.value = backup.content;
+        area.setAttribute?.('readonly', '');
+        doc.body.appendChild(area);
+        area.select?.();
+        const copied = typeof doc.execCommand === 'function' && doc.execCommand('copy');
+        area.remove();
+        if (copied) {
+          setStatus('Backup copied to clipboard');
+          return;
+        }
+      }
+      setStatus('Could not copy backup to clipboard.');
+    } catch {
+      setStatus('Could not copy backup to clipboard.');
+    }
+  }
+
+  function showUpdateBanner() {
+    if (!updateEl) {
+      return;
+    }
+    updateEl.innerHTML =
+      '<span>A new version is ready.</span>' +
+      '<button type="button" class="p sm" id="rl">Reload</button>';
+    updateEl.hidden = false;
+  }
+
   function handleSearchInput(rawValue) {
     searchState.query = rawValue;
     if (searchTimer !== null) {
@@ -317,12 +361,31 @@ export function initApp(env = {}) {
     }
     if (target.id === 'ra') {
       await refreshAll();
+    } else if (target.id === 'rl') {
+      reloadFn();
     } else if (target.id === 'ex') {
       await handleExportBackup();
+    } else if (target.id === 'cp') {
+      await handleCopyBackup();
     } else if (target.id === 'im') {
       doc.getElementById('fi')?.click();
     } else if (target.id === 'cl') {
       closeDetail();
+    } else if (closest('[data-ms]')) {
+      const msEl = closest('[data-ms]');
+      const show = findShow(openShowId);
+      if (!show) {
+        return;
+      }
+      const seasonNum = Number(msEl.dataset.ms);
+      const now = nowFn();
+      const seasonKeys = (show.eps || [])
+        .filter((ep) => ep.s === seasonNum && ep.t <= now)
+        .map(episodeKey);
+      const current = state.watched[show.id] || [];
+      state.watched[show.id] = [...new Set([...current, ...seasonKeys])];
+      persistState();
+      render();
     } else if (target.id === 'ma') {
       const show = findShow(openShowId);
       if (!show) {
@@ -405,6 +468,10 @@ export function initApp(env = {}) {
       show.catM = true;
       persistState();
       render();
+    } else if (target?.id === 'tz') {
+      state.tz = target.value === 'local' ? 'local' : TIME_ZONE;
+      persistState();
+      render();
     } else if (target?.id === 'fi') {
       const file = target.files?.[0];
       if (!file) {
@@ -465,8 +532,18 @@ export function initApp(env = {}) {
     dialogEl.addEventListener('close', onDialogClose);
   }
 
-  if (registerSw && nav && 'serviceWorker' in nav) {
-    nav.serviceWorker.register('sw.js').catch(() => {});
+  const sw = nav && 'serviceWorker' in nav ? nav.serviceWorker : null;
+  const hadController = Boolean(sw?.controller);
+  function onControllerChange() {
+    if (hadController) {
+      showUpdateBanner();
+    }
+  }
+  if (registerSw && sw) {
+    if (typeof sw.addEventListener === 'function') {
+      sw.addEventListener('controllerchange', onControllerChange);
+    }
+    sw.register('sw.js').catch(() => {});
   }
 
   render();
@@ -493,6 +570,9 @@ export function initApp(env = {}) {
     doc.removeEventListener('keydown', onKeydown);
     if (dialogEl && typeof dialogEl.removeEventListener === 'function') {
       dialogEl.removeEventListener('close', onDialogClose);
+    }
+    if (registerSw && sw && typeof sw.removeEventListener === 'function') {
+      sw.removeEventListener('controllerchange', onControllerChange);
     }
   }
 

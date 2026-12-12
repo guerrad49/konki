@@ -1,7 +1,11 @@
-import { CATEGORIES, STORAGE_KEY } from './constants.js';
+import { CATEGORIES, STORAGE_KEY, TIME_ZONE } from './constants.js';
 
 export function createEmptyState() {
-  return { shows: [], watched: {} };
+  return { shows: [], watched: {}, tz: TIME_ZONE };
+}
+
+function normalizeTimeZone(rawTz) {
+  return rawTz === 'local' ? 'local' : TIME_ZONE;
 }
 
 function normalizeShow(rawShow) {
@@ -65,7 +69,8 @@ export function normalizeState(raw) {
   }
   const shows = raw.shows.map(normalizeShow).filter(Boolean);
   const watched = normalizeWatched(raw.watched);
-  return { shows, watched };
+  const tz = normalizeTimeZone(raw.tz);
+  return { shows, watched, tz };
 }
 
 export function loadState(storage = globalThis.localStorage) {

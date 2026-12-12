@@ -82,6 +82,41 @@ button.d {
   color: var(--fin);
 }
 
+button.sm {
+  font-size: 12px;
+  padding: 5px 10px;
+  border-radius: 8px;
+}
+
+.upd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  margin: 8px 0 12px;
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px solid var(--hot);
+  font-size: 13px;
+}
+
+.upd[hidden] {
+  display: none;
+}
+
+.season-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 22px 0 8px;
+}
+
+.season-head h2 {
+  margin: 0;
+}
+
 [role="button"]:focus-visible {
   outline: 2px solid var(--hot);
   outline-offset: 2px;

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'konki-v2';
+const CACHE_NAME = 'konki-v3';
 
 const PRECACHE_ASSETS = [
   './',

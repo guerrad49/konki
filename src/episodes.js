@@ -8,26 +8,53 @@ const HTML_ESCAPE_MAP = {
   "'": '&#39;',
 };
 
-const PARTS_FORMATTER = new Intl.DateTimeFormat('en-US', {
-  timeZone: TIME_ZONE,
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hourCycle: 'h23',
-});
+const partsFormatters = new Map();
+const airTimeFormatters = new Map();
 
-const AIR_TIME_FORMATTER = new Intl.DateTimeFormat('en-US', {
-  timeZone: TIME_ZONE,
-  weekday: 'short',
-  month: 'short',
-  day: 'numeric',
-  hour: 'numeric',
-  minute: '2-digit',
-  timeZoneName: 'short',
-});
+export function resolveTimeZone(tz = TIME_ZONE) {
+  if (tz === 'local') {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || TIME_ZONE;
+  }
+  if (typeof tz === 'string' && tz.trim()) {
+    return tz.trim();
+  }
+  return TIME_ZONE;
+}
+
+function getPartsFormatter(timeZone) {
+  let formatter = partsFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    });
+    partsFormatters.set(timeZone, formatter);
+  }
+  return formatter;
+}
+
+function getAirTimeFormatter(timeZone) {
+  let formatter = airTimeFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      timeZoneName: 'short',
+    });
+    airTimeFormatters.set(timeZone, formatter);
+  }
+  return formatter;
+}
 
 export function displayName(show) {
   return show?.alias || show?.name || '';
@@ -41,9 +68,9 @@ export function episodeKey(episode) {
   return `${episode.s}-${episode.e}`;
 }
 
-function getEasternDateParts(utcMs) {
+function getZoneDateParts(utcMs, timeZone) {
   const parts = {};
-  for (const part of PARTS_FORMATTER.formatToParts(new Date(utcMs))) {
+  for (const part of getPartsFormatter(timeZone).formatToParts(new Date(utcMs))) {
     if (part.type !== 'literal') {
       parts[part.type] = Number(part.value);
     }
@@ -58,9 +85,9 @@ function getEasternDateParts(utcMs) {
   };
 }
 
-function getEasternOffsetMs(utcMs) {
+function getZoneOffsetMs(utcMs, timeZone) {
   const floored = Math.floor(utcMs / 1000) * 1000;
-  const parts = getEasternDateParts(floored);
+  const parts = getZoneDateParts(floored, timeZone);
   const asUtc = Date.UTC(
     parts.year,
     parts.month - 1,
@@ -72,7 +99,7 @@ function getEasternOffsetMs(utcMs) {
   return asUtc - floored;
 }
 
-export function parseEasternMidnight(airdate) {
+function parseMidnightInZone(airdate, timeZone) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(airdate ?? '').trim());
   if (!match) {
     return NaN;
@@ -89,8 +116,12 @@ export function parseEasternMidnight(airdate) {
     return NaN;
   }
   const wallUtc = Date.UTC(year, month - 1, day, 0, 0, 0);
-  const firstGuess = wallUtc - getEasternOffsetMs(wallUtc);
-  return wallUtc - getEasternOffsetMs(firstGuess);
+  const firstGuess = wallUtc - getZoneOffsetMs(wallUtc, timeZone);
+  return wallUtc - getZoneOffsetMs(firstGuess, timeZone);
+}
+
+export function parseEasternMidnight(airdate) {
+  return parseMidnightInZone(airdate, TIME_ZONE);
 }
 
 export function parseEpisodeTime(ep) {
@@ -103,8 +134,8 @@ export function parseEpisodeTime(ep) {
   return NaN;
 }
 
-export function formatAirTime(timestamp) {
-  return AIR_TIME_FORMATTER.format(new Date(timestamp));
+export function formatAirTime(timestamp, tz = TIME_ZONE) {
+  return getAirTimeFormatter(resolveTimeZone(tz)).format(new Date(timestamp));
 }
 
 function formatIsoDate(date) {
@@ -114,8 +145,9 @@ function formatIsoDate(date) {
   return `${y}-${m}-${d}`;
 }
 
-export function getWeekBounds(now = Date.now()) {
-  const parts = getEasternDateParts(now);
+export function getWeekBounds(now = Date.now(), tz = TIME_ZONE) {
+  const timeZone = resolveTimeZone(tz);
+  const parts = getZoneDateParts(now, timeZone);
   const dayOfWeek = new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).getUTCDay();
   const daysSinceMonday = (dayOfWeek + 6) % 7;
   const monday = new Date(Date.UTC(parts.year, parts.month - 1, parts.day - daysSinceMonday));
@@ -123,8 +155,8 @@ export function getWeekBounds(now = Date.now()) {
     Date.UTC(parts.year, parts.month - 1, parts.day - daysSinceMonday + 7)
   );
   return {
-    start: parseEasternMidnight(formatIsoDate(monday)),
-    end: parseEasternMidnight(formatIsoDate(nextMonday)),
+    start: parseMidnightInZone(formatIsoDate(monday), timeZone),
+    end: parseMidnightInZone(formatIsoDate(nextMonday), timeZone),
   };
 }
 
@@ -219,4 +251,29 @@ export function getShowInfo(show, watchedMap = {}, now = Date.now()) {
     seriesEnded,
     waiting,
   };
+}
+
+function getShowSortKey(show, watchedMap, now) {
+  const info = getShowInfo(show, watchedMap, now);
+  const name = displayName(show).toLowerCase();
+  if (info.unwatched.length > 0) {
+    const latestTime = Math.max(...info.unwatched.map((ep) => ep.t));
+    return { bucket: 0, time: -latestTime, name };
+  }
+  if (info.upcoming) {
+    return { bucket: 1, time: info.upcoming.t, name };
+  }
+  return { bucket: 2, time: 0, name };
+}
+
+export function compareShows(a, b, watchedMap = {}, now = Date.now()) {
+  const keyA = getShowSortKey(a, watchedMap, now);
+  const keyB = getShowSortKey(b, watchedMap, now);
+  if (keyA.bucket !== keyB.bucket) {
+    return keyA.bucket - keyB.bucket;
+  }
+  if (keyA.time !== keyB.time) {
+    return keyA.time - keyB.time;
+  }
+  return keyA.name.localeCompare(keyB.name);
 }

@@ -1,5 +1,6 @@
-import { CATEGORIES, SERVICE_COLORS } from './constants.js';
+import { CATEGORIES, SERVICE_COLORS, TIME_ZONE } from './constants.js';
 import {
+  compareShows,
   displayName,
   episodeKey,
   escapeHtml,
@@ -41,7 +42,12 @@ export function renderLogo(show) {
   );
 }
 
-export function renderShowCard(show, watchedMap = {}, now = Date.now()) {
+export function renderShowCard(
+  show,
+  watchedMap = {},
+  now = Date.now(),
+  tz = TIME_ZONE
+) {
   const info = getShowInfo(show, watchedMap, now);
   const lines = [];
   if (info.unwatched.length > 0) {
@@ -52,7 +58,7 @@ export function renderShowCard(show, watchedMap = {}, now = Date.now()) {
     );
   }
   if (info.upcoming) {
-    const airLabel = formatAirTime(info.upcoming.t);
+    const airLabel = formatAirTime(info.upcoming.t, tz);
     lines.push(
       `<div class="ln">Next: S${info.upcoming.s}E${info.upcoming.e}` +
         ` · ${escapeHtml(airLabel)}</div>`
@@ -87,7 +93,8 @@ export function renderShowCard(show, watchedMap = {}, now = Date.now()) {
 }
 
 export function renderWeekView(state, now = Date.now()) {
-  const { start, end } = getWeekBounds(now);
+  const tz = state.tz || TIME_ZONE;
+  const { start, end } = getWeekBounds(now, tz);
   const grouped = {};
   for (const show of state.shows || []) {
     const episodes = show.eps || [];
@@ -123,10 +130,11 @@ export function renderWeekView(state, now = Date.now()) {
           const finale = isKnownFinale(show, ep, latestSeason)
             ? ' · finale'
             : '';
+          const epTitle = ep.n ? ` · ${escapeHtml(ep.n)}` : '';
           const meta =
             `<div class="m"><b>${escapeHtml(displayName(show))}</b>` +
-            `<div class="sub">S${ep.s}E${ep.e} · ` +
-            `${escapeHtml(formatAirTime(ep.t))}${finale}</div></div>`;
+            `<div class="sub">S${ep.s}E${ep.e}${epTitle} · ` +
+            `${escapeHtml(formatAirTime(ep.t, tz))}${finale}</div></div>`;
           if (isFuture) {
             return (
               `<div class="row wait">` +
@@ -210,6 +218,7 @@ export function renderShowsList(state, now = Date.now()) {
       ' Search above to add your first one.</p>'
     );
   }
+  const tz = state.tz || TIME_ZONE;
   const grouped = {};
   for (const show of shows) {
     const category = resolveCategory(show.cat);
@@ -221,7 +230,9 @@ export function renderShowsList(state, now = Date.now()) {
   return CATEGORIES.filter((cat) => grouped[cat])
     .map((category) => {
       const cards = grouped[category]
-        .map((show) => renderShowCard(show, state.watched, now))
+        .slice()
+        .sort((a, b) => compareShows(a, b, state.watched, now))
+        .map((show) => renderShowCard(show, state.watched, now, tz))
         .join('');
       return `<h2>${escapeHtml(category)}</h2>${cards}`;
     })
@@ -245,23 +256,39 @@ export function renderShowsView(state, searchState = {}, now = Date.now()) {
   );
 }
 
-export function renderSettingsView() {
+export function renderSettingsView(state = {}) {
+  const isLocal = state.tz === 'local';
+  const tzNote = isLocal
+    ? 'Times are shown in your local timezone'
+    : 'Times are shown in Eastern Time';
   return (
     '<div class="bar"><button id="ra">Refresh all shows</button></div>' +
+    '<h2>Timezone</h2>' +
+    '<div class="bar"><select id="tz" aria-label="Timezone">' +
+    `<option value="${TIME_ZONE}"${isLocal ? '' : ' selected'}>` +
+    'Eastern Time</option>' +
+    `<option value="local"${isLocal ? ' selected' : ''}>` +
+    'Local time</option></select></div>' +
     '<h2>Backup</h2>' +
     '<p class="sub">Your list lives only on this device.' +
-    ' Export a backup now and then.</p>' +
+    ' Export or copy a backup now and then.</p>' +
     '<div class="bar">' +
     '<button id="ex">Export backup</button>' +
+    '<button id="cp">Copy backup</button>' +
     '<button id="im">Import backup</button></div>' +
     '<input type="file" id="fi" accept=".json,application/json" hidden>' +
-    '<p class="sub">Times are shown in Eastern Time and come from TVmaze' +
+    `<p class="sub">${tzNote} and come from TVmaze` +
     ' and AniList. When a source only has a date, midnight ET is assumed.' +
     ' Show data comes from TVmaze and AniList.</p>'
   );
 }
 
-export function renderDetailDialog(show, watchedMap = {}, now = Date.now()) {
+export function renderDetailDialog(
+  show,
+  watchedMap = {},
+  now = Date.now(),
+  tz = TIME_ZONE
+) {
   const info = getShowInfo(show, watchedMap, now);
   const bySeason = {};
   for (const ep of show.eps || []) {
@@ -285,6 +312,13 @@ export function renderDetailDialog(show, watchedMap = {}, now = Date.now()) {
       if (info.latestSeason === seasonNum && info.seasonComplete) {
         suffix = info.seriesEnded ? ' · series finale aired' : ' · complete';
       }
+      const hasUnwatchedAired = bySeason[seasonNum].some(
+        (ep) => ep.t <= now && !info.watchedSet.has(episodeKey(ep))
+      );
+      const markBtn = hasUnwatchedAired
+        ? `<button type="button" class="sm" data-ms="${seasonNum}">` +
+          'Mark season watched</button>'
+        : '';
       const rows = bySeason[seasonNum]
         .slice()
         .reverse()
@@ -295,7 +329,7 @@ export function renderDetailDialog(show, watchedMap = {}, now = Date.now()) {
             ? ' · finale'
             : '';
           const title = `E${ep.e} ${escapeHtml(ep.n)}`;
-          const sub = `${escapeHtml(formatAirTime(ep.t))}${finale}`;
+          const sub = `${escapeHtml(formatAirTime(ep.t, tz))}${finale}`;
           if (isFuture) {
             return (
               `<div class="row wait">` +
@@ -314,7 +348,10 @@ export function renderDetailDialog(show, watchedMap = {}, now = Date.now()) {
           );
         })
         .join('');
-      return `<h2>Season ${seasonNum}${suffix}</h2>${rows}`;
+      return (
+        `<div class="season-head">` +
+        `<h2>Season ${seasonNum}${suffix}</h2>${markBtn}</div>${rows}`
+      );
     })
     .join('');
 
