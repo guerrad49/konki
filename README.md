@@ -5,13 +5,14 @@ tracking TV shows and anime airing schedules locally on your device.
 
 ## Features
 
-- **This week**: View episodes airing Monday through Sunday in Eastern Time
-  (`America/New_York`, DST-safe) and check them off as watched.
-- **My shows**: Search TVmaze to add shows, inspect unwatched counts, upcoming air
-  times, and season/series completion status, or edit aliases, services, and categories.
-- **Offline-ready PWA**: Works offline via a service worker cache and stores all
-  tracking data locally in `localStorage` (`show-tracker-v1`) with JSON backup
-  export/import.
+- **This week**: View episodes airing Monday through Sunday with episode titles in
+  Eastern Time or your local timezone (DST-safe), and check them off as watched.
+- **My shows**: Search TVmaze to add shows, sorted by unwatched, upcoming, then
+  caught-up; mark individual episodes, whole seasons, or all aired episodes as watched;
+  and customize aliases, services, and categories.
+- **Offline-ready PWA**: Works offline via a service worker cache with an in-app reload
+  banner when updates arrive, and stores all data locally in `localStorage`
+  (`show-tracker-v1`) with JSON export, clipboard copy, and import.
 
 ## Data Sources
 
@@ -29,7 +30,7 @@ tracking TV shows and anime airing schedules locally on your device.
 - `src/styles.css` — Application stylesheet
 - `src/constants.js` — Shared constants, categories, and service colors
 - `src/state.js` — `localStorage` persistence, state normalization, and backup export
-- `src/episodes.js` — DST-safe Eastern Time parsing, week bounds, and finale logic
+- `src/episodes.js` — DST-safe timezone formatting, week bounds, sorting, and finale logic
 - `src/api.js` — TVmaze/AniList integration, concurrency control, and search
 - `src/render.js` — Pure HTML rendering helpers
 - `src/app.js` — UI controller, event delegation, and initialization
